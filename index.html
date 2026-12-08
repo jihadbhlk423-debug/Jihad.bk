@@ -124,12 +124,51 @@ function parseCoords(input){
  }
  return null;
 }
+async function resolveMapLink(link){
+ const direct=parseCoords(link);
+ if(direct)return direct;
+ const value=String(link||'').trim();
+ if(!/^https?:\/\//i.test(value))return null;
+ try{
+  const response=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(value));
+  if(response.ok){
+   const body=await response.text();
+   const found=parseCoords(body)||parseCoords(response.url||'');
+   if(found)return found;
+  }
+ }catch(e){}
+ try{
+  const response=await fetch('https://api.allorigins.win/get?url='+encodeURIComponent(value));
+  if(response.ok){
+   const data=await response.json();
+   const found=parseCoords((data&&data.contents)||'');
+   if(found)return found;
+  }
+ }catch(e){}
+ return null;
+}
+async function resolveExistingOrders(){
+ const unresolved=orders.filter(o=>!o.coords&&o.link);
+ if(!unresolved.length)return;
+ $('status').textContent='عم نفحص روابط الخرائط القديمة...';
+ for(const order of unresolved){
+  const coords=await resolveMapLink(order.link);
+  if(coords){order.coords=coords;try{localStorage.setItem(KEY,JSON.stringify(orders))}catch(e){}}
+ }
+ render();
+ $('status').textContent='خلص فحص روابط الخرائط. الطلبات التي أمكن تحديد إحداثياتها صارت جاهزة للترتيب.';
+}
+
 function km(a,b){const r=Math.PI/180,R=6371,d1=(b.lat-a.lat)*r,d2=(b.lng-a.lng)*r,q=Math.sin(d1/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(d2/2)**2;return 2*R*Math.asin(Math.sqrt(q))}
-function add(){
+async function add(){
  let link=$('link').value.trim();if(!link){alert('الصق رابط اللوكيشن أولاً');return}
- orders.unshift({id:Date.now().toString(),name:$('name').value.trim()||'طلب جديد',phone:$('phone').value.trim(),link,notes:$('notes').value.trim(),coords:parseCoords(link),createdAt:new Date().toISOString(),deliveredAt:null,done:false});
+ const button=$('add');button.disabled=true;button.textContent='عم نفحص رابط الخريطة...';
+ let coords=parseCoords(link);
+ if(!coords)coords=await resolveMapLink(link);
+ orders.unshift({id:Date.now().toString(),name:$('name').value.trim()||'طلب جديد',phone:$('phone').value.trim(),link,notes:$('notes').value.trim(),coords,createdAt:new Date().toISOString(),deliveredAt:null,done:false});
  ['name','phone','link','notes'].forEach(x=>$(x).value='');filter='pending';document.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('active',b.dataset.filter===filter));persist();
- if(!orders[0].coords)alert('انحفظ الطلب. إذا كان الرابط مختصراً وما انقرت إحداثياته، افتح Google Maps وانسخ الإحداثيات (مثل 33.XXXXX, 35.XXXXX) والصقها بدل الرابط.');
+ button.disabled=false;button.textContent='حفظ الطلب';
+ if(!coords)alert('انحفظ الطلب، لكن تعذّر استخراج الإحداثيات. جرّب نسخ الإحداثيات من Google Maps.');
 }
 function render(){
  $('pendingN').textContent=orders.filter(o=>!o.done).length;
@@ -197,5 +236,6 @@ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installProm
 $('install').onclick=async()=>{if(!installPrompt)return;installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;$('install').hidden=true};
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
 render();
+resolveExistingOrders();
 </script>
 </body></html>
